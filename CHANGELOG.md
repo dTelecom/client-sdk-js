@@ -1,5 +1,15 @@
 # Change Log
 
+## dTelecom 1.13.0 (2026-11-27)
+
+- Use end-to-end encrypted audio and video in rooms shared with dTelecom native clients. See the [release source](https://github.com/dTelecom/client-sdk-js/commit/d040d5c590a2d1919e23d8755c10967f37ce86a3).
+
+## dTelecom 1.12.28 (2026-11-26)
+
+- Pass the Cloud issuer's ranked `fallbackUrls` when joining a room. The client can retry another available node with the same participant grant. [Release source](https://github.com/dTelecom/client-sdk-js/commit/aa0e23a0fa836a3b77daaffbf0f09f8f9e9520ea)
+
+## Upstream release history
+
 ## 1.12.1
 
 ### Patch Changes

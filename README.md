@@ -2,6 +2,8 @@
 
 `@dtelecom/livekit-client` connects a browser to dTelecom rooms: join, publish camera, microphone and screen, and receive other participants' tracks and data. It is dTelecom's build of the LiveKit client and works with dTelecom Cloud.
 
+[![Browser consumer CI](https://github.com/dTelecom/client-sdk-js/actions/workflows/consumer.yml/badge.svg?branch=dtelecom)](https://github.com/dTelecom/client-sdk-js/actions/workflows/consumer.yml)
+
 Your backend creates the participant token with the server SDK ([`@dtelecom/server-sdk-js`](https://github.com/dTelecom/server-sdk-js) or [`server-sdk-go`](https://github.com/dTelecom/server-sdk-go)); the browser gets the token, primary node URL and optional ranked fallback URLs. Never put the API key or secret in browser code.
 
 **Documentation:** [docs.dtelecom.org](https://docs.dtelecom.org), see [Connect from your app](https://docs.dtelecom.org/rooms/connect/) and [Video conference with React](https://docs.dtelecom.org/guides/video-conference-react/).
