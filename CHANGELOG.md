@@ -1,5 +1,9 @@
 # Change Log
 
+## dTelecom 1.13.1 (2026-11-29)
+
+- Update the npm description and document JavaScript, Go and Python backend options for issuing room credentials.
+
 ## dTelecom 1.13.0 (2026-11-27)
 
 - Use end-to-end encrypted audio and video in rooms shared with dTelecom native clients. See the [release source](https://github.com/dTelecom/client-sdk-js/commit/d040d5c590a2d1919e23d8755c10967f37ce86a3).
