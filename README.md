@@ -4,7 +4,7 @@
 
 [![Browser consumer CI](https://github.com/dTelecom/client-sdk-js/actions/workflows/consumer.yml/badge.svg?branch=dtelecom)](https://github.com/dTelecom/client-sdk-js/actions/workflows/consumer.yml)
 
-Your backend creates the participant token with the server SDK ([`@dtelecom/server-sdk-js`](https://github.com/dTelecom/server-sdk-js) or [`server-sdk-go`](https://github.com/dTelecom/server-sdk-go)); the browser gets the token, primary node URL and optional ranked fallback URLs. Never put the API key or secret in browser code.
+Issue the participant grant on a [JavaScript/TypeScript](https://github.com/dTelecom/server-sdk-js), [Python](https://docs.dtelecom.org/guides/python/) or [Go](https://docs.dtelecom.org/guides/go/) backend. Return the token, primary node URL and ranked fallback URLs to the browser. Keep the Cloud API key and secret on the backend.
 
 **Documentation:** [docs.dtelecom.org](https://docs.dtelecom.org), see [Connect from your app](https://docs.dtelecom.org/rooms/connect/) and [Video conference with React](https://docs.dtelecom.org/guides/video-conference-react/).
 
@@ -38,7 +38,7 @@ Versions up to 1.12.24 register `window['@dtelecom/livekitClient']`; that name s
 
 ## Getting a token
 
-On your server, with dTelecom Cloud credentials (`DTELECOM_API_KEY`, `DTELECOM_API_SECRET`, `DTELECOM_CLOUD_URL`):
+The example below uses JavaScript with `DTELECOM_API_KEY`, `DTELECOM_API_SECRET` and `DTELECOM_CLOUD_URL` on the server. For a Python issuer with a working two-tab browser call, run the [FastAPI example](https://github.com/dTelecom/server-sdk-python/tree/v0.1.1/examples/fastapi).
 
 ```typescript
 import { CloudClient } from '@dtelecom/server-sdk-js';
