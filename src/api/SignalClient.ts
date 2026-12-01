@@ -185,6 +185,7 @@ export class SignalClient {
     token: string,
     sid?: string,
     reason?: ReconnectReason,
+    abortSignal?: AbortSignal,
   ): Promise<ReconnectResponse | void> {
     if (!this.options) {
       log.warn('attempted to reconnect without signal options being set, ignoring');
@@ -194,12 +195,17 @@ export class SignalClient {
     // clear ping interval and restart it once reconnected
     this.clearPingInterval();
 
-    const res = await this.connect(url, token, {
-      ...this.options,
-      reconnect: true,
-      sid,
-      reconnectReason: reason,
-    });
+    const res = await this.connect(
+      url,
+      token,
+      {
+        ...this.options,
+        reconnect: true,
+        sid,
+        reconnectReason: reason,
+      },
+      abortSignal,
+    );
     return res;
   }
 

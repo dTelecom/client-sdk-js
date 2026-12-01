@@ -1102,6 +1102,91 @@ export default class RTCEngine extends EventEmitter<EngineEventCallbacks> {
     this.emit(EngineEvent.Resumed);
   }
 
+  async connectInitialMedia(
+    timeout: number,
+    controller: AbortController,
+    retry: { used: boolean },
+  ) {
+    try {
+      await this.waitForPCInitialConnection(timeout, controller);
+      return;
+    } catch (error) {
+      if (
+        retry.used ||
+        controller.signal.aborted ||
+        navigator.onLine === false ||
+        !(error instanceof ConnectionError) ||
+        error.reason !== ConnectionErrorReason.ServerUnreachable ||
+        !this.latestJoinResponse ||
+        !this.url ||
+        !this.token ||
+        !this.participantSid ||
+        !this.publisher ||
+        !this.subscriber ||
+        this.isClosed ||
+        this.attemptingReconnect ||
+        this.clientConfiguration?.resumeConnection === ClientConfigSetting.DISABLED
+      )
+        throw error;
+
+      const config = this.makeRTCConfiguration(this.latestJoinResponse);
+      const servers = turnTLSServers(config.iceServers ?? [], this.latestJoinResponse);
+      const hasOtherRelay = config.iceServers?.some((server) =>
+        (typeof server.urls === 'string' ? [server.urls] : server.urls).some(
+          (url) => /^turn:/i.test(url) || /^turns:.*[?&]transport=udp/i.test(url),
+        ),
+      );
+      if (!servers.length || (config.iceTransportPolicy === 'relay' && !hasOtherRelay)) throw error;
+
+      retry.used = true;
+      this.attemptingReconnect = true;
+      this.clearPendingReconnect();
+      const publisher = this.publisher;
+      const subscriber = this.subscriber;
+      const apply = (iceServers: RTCIceServer[]) => {
+        for (const pc of [publisher.pc, subscriber.pc]) {
+          pc.setConfiguration({
+            ...(pc.getConfiguration?.() ?? config),
+            iceServers,
+            iceTransportPolicy: 'relay',
+          });
+        }
+      };
+      try {
+        // Resume the same participant. Both original peer connections and their tracks survive.
+        log.info('initial media timed out, retrying on the same node via TURN/TLS');
+        apply(servers);
+        subscriber.restartingIce = true;
+        const res = await this.client.reconnect(
+          this.url,
+          this.token,
+          this.participantSid,
+          this.subscriberPrimary
+            ? ReconnectReason.RR_SUBSCRIBER_FAILED
+            : ReconnectReason.RR_PUBLISHER_FAILED,
+          controller.signal,
+        );
+        if (controller.signal.aborted || this.isClosed) throw error;
+        if (res?.iceServers.length) {
+          const refreshed = turnTLSServers(this.makeRTCConfiguration(res).iceServers ?? [], res);
+          if (!refreshed.length) throw error;
+          apply(refreshed);
+        }
+        if (this.hasPublished) await publisher.createAndSendOffer({ iceRestart: true });
+        await this.waitForPCInitialConnection(timeout, controller);
+        this.client.setReconnected();
+      } catch (retryError) {
+        if (controller.signal.aborted)
+          throw new ConnectionError('Join cancelled', ConnectionErrorReason.Cancelled);
+        if (retryError instanceof ConnectionError) throw retryError;
+        throw error; // Preserve eligibility for the next ranked node.
+      } finally {
+        this.clearPendingReconnect();
+        this.attemptingReconnect = false;
+      }
+    }
+  }
+
   async waitForPCInitialConnection(timeout?: number, abortController?: AbortController) {
     if (this.pcState === PCState.Connected) {
       return;
@@ -1425,6 +1510,22 @@ export default class RTCEngine extends EventEmitter<EngineEventCallbacks> {
       window.removeEventListener('online', this.handleBrowserOnLine);
     }
   }
+}
+
+function turnTLSServers(
+  servers: RTCIceServer[],
+  response: JoinResponse | ReconnectResponse,
+): RTCIceServer[] {
+  const advertised = new Set<string>();
+  response.iceServers.forEach((server) => server.urls.forEach((url) => advertised.add(url)));
+  const filtered: RTCIceServer[] = [];
+  for (const server of servers) {
+    const urls = (typeof server.urls === 'string' ? [server.urls] : server.urls).filter(
+      (url) => advertised.has(url) && /^turns:/i.test(url) && !/[?&]transport=udp/i.test(url),
+    );
+    if (urls.length) filtered.push({ ...server, urls });
+  }
+  return filtered;
 }
 
 async function getConnectedAddress(pc: RTCPeerConnection): Promise<string | undefined> {

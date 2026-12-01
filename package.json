@@ -1,6 +1,6 @@
 {
   "name": "@dtelecom/livekit-client",
-  "version": "1.13.1",
+  "version": "1.13.2",
   "description": "Browser WebRTC SDK for dTelecom Cloud rooms with audio, video, screen sharing and room data",
   "main": "./dist/livekit-client.umd.js",
   "unpkg": "./dist/livekit-client.umd.js",

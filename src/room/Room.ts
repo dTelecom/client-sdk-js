@@ -383,6 +383,7 @@ class Room extends EventEmitter<RoomEventCallbacks> {
     this.setAndEmitConnectionState(ConnectionState.Connecting);
 
     const urlProvider = new RegionUrlProvider(url, token);
+    const tlsRetry = { used: false };
 
     const fallback = opts?.fallbackUrls?.length
       ? new FallbackUrlProvider(url, opts.fallbackUrls)
@@ -405,15 +406,18 @@ class Room extends EventEmitter<RoomEventCallbacks> {
       unlockDisconnect?.();
 
       try {
-        await this.attemptConnection(regionUrl ?? url, token, connectOptions, controller);
+        await this.attemptConnection(regionUrl ?? url, token, connectOptions, controller, tlsRetry);
         this.abortController = undefined;
         resolve();
       } catch (e) {
+        if (controller.signal.aborted) {
+          reject(e);
+          return;
+        }
         if (
           (fallback
             ? navigator.onLine !== false && isEndpointUnavailable(e)
             : isCloud(new URL(url))) &&
-          !controller.signal.aborted &&
           e instanceof ConnectionError &&
           e.reason !== ConnectionErrorReason.Cancelled
         ) {
@@ -435,7 +439,7 @@ class Room extends EventEmitter<RoomEventCallbacks> {
             }
           }
 
-          if (nextUrl) {
+          if (nextUrl && !controller.signal.aborted) {
             log.debug('initial connection failed, retrying with another region');
             await connectFn(resolve, reject, nextUrl);
           } else {
@@ -529,6 +533,7 @@ class Room extends EventEmitter<RoomEventCallbacks> {
     token: string,
     opts: RoomConnectOptions | undefined,
     abortController: AbortController,
+    tlsRetry: { used: boolean },
   ) => {
     if (this.state === ConnectionState.Reconnecting) {
       log.info('Reconnection attempt replaced by new connection attempt');
@@ -585,14 +590,16 @@ class Room extends EventEmitter<RoomEventCallbacks> {
       throw new ConnectionError('Connection attempt aborted', ConnectionErrorReason.Cancelled);
     }
 
+    const engine = this.engine;
     try {
-      await this.engine.waitForPCInitialConnection(
+      await engine.connectInitialMedia(
         this.connOptions.peerConnectionTimeout,
         abortController,
+        tlsRetry,
       );
     } catch (e) {
-      await this.engine.close();
-      this.recreateEngine();
+      await engine.close();
+      if (this.engine === engine && !abortController.signal.aborted) this.recreateEngine();
       throw e;
     }
 

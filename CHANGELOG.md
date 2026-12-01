@@ -1,5 +1,9 @@
 # Change Log
 
+## dTelecom 1.13.2 (2026-12-01)
+
+- When signaling succeeds but the initial media connection times out, retry once on the same node through its advertised TURN/TLS relay. The retry preserves the participant and published tracks and can be canceled by leaving the room.
+
 ## dTelecom 1.13.1 (2026-11-29)
 
 - Update the npm description and document JavaScript, Go and Python backend options for issuing room credentials.

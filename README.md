@@ -25,7 +25,7 @@ yarn add @dtelecom/livekit-client
 The browser build registers a global named `LivekitClient` (from 1.12.25):
 
 ```html
-<script src="https://unpkg.com/@dtelecom/livekit-client@1.13.1/dist/livekit-client.umd.js"></script>
+<script src="https://unpkg.com/@dtelecom/livekit-client@1.13.2/dist/livekit-client.umd.js"></script>
 <script type="module">
   const { Room, RoomEvent } = LivekitClient;
   const { token, wsUrl, fallbackUrls } = await (await fetch('/api/token')).json();
@@ -57,7 +57,7 @@ const { token, wsUrl, fallbackUrls, sessionId, expiresAt } = await cloud.createT
 
 A token lasts 6 hours by default (at most 24). For longer sessions your backend extends it with `cloud.extendToken(sessionId, '1h')` before `expiresAt`; a participant whose token expired without an extension is removed from the room about a minute later.
 
-Use only the candidate URLs supplied by your token issuer. The room tries the primary node first and then the alternatives in order if it cannot connect. A full reconnect can also use these nodes. Authentication failures and explicit disconnects stop the attempt. A backend returning only a primary URL still works.
+Use only the candidate URLs supplied by your token issuer. The room tries the primary node first and then the alternatives in order if it cannot connect. If signaling succeeds but the initial media connection times out, the SDK can resume the same participant on that node using its advertised TURN/TLS relay. It tries this once per join before continuing through the remaining nodes. A full reconnect can also use these nodes. Authentication failures and explicit disconnects stop the attempt. A backend returning only a primary URL still works.
 
 ## Usage
 
