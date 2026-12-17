@@ -39,6 +39,11 @@ jobs:
           cp test/consumer/browser-engines.mjs "$RUNNER_TEMP/web-consumer/"
           cd "$RUNNER_TEMP/web-consumer"
           npx --no-install playwright install --with-deps firefox webkit
+          # Firefox needs an audio output for AudioContext.resume() on headless Linux.
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=ci_audio
+          pactl set-default-sink ci_audio
           node browser-engines.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dtelecom'
