@@ -1,5 +1,10 @@
 # Change Log
 
+## dTelecom 1.13.3 (2026-12-17)
+
+- Leave output routing to Safari and iOS, retry playback on local audio capture and resume the iOS audio element when returning to the foreground.
+- Keep sender and receiver transforms separate and preserve the current encryption key when a frame fails authentication. Resume decoding when the correct key arrives.
+
 ## dTelecom 1.13.2 (2026-12-01)
 
 - When signaling succeeds but the initial media connection times out, retry once on the same node through its advertised TURN/TLS relay. The retry preserves the participant and published tracks and can be canceled by leaving the room.

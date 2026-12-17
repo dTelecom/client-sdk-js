@@ -5,14 +5,8 @@ import { workerLogger } from '../../logger';
 import type { VideoCodec } from '../../room/track/options';
 import { ENCRYPTION_ALGORITHM, IV_LENGTH, UNENCRYPTED_BYTES } from '../constants';
 import { CryptorError, CryptorErrorReason } from '../errors';
-import {
-  CryptorCallbacks,
-  CryptorEvent,
-  DecodeRatchetOptions,
-  KeyProviderOptions,
-  KeySet,
-} from '../types';
-import { deriveKeys, isVideoFrame } from '../utils';
+import { CryptorCallbacks, CryptorEvent, KeyProviderOptions, KeySet } from '../types';
+import { isVideoFrame } from '../utils';
 import type { ParticipantKeyHandler } from './ParticipantKeyHandler';
 
 export interface FrameCryptorConstructor {
@@ -192,7 +186,7 @@ export class FrameCryptor extends BaseFrameCryptor {
       return controller.enqueue(encodedFrame);
     }
 
-    const { encryptionKey } = this.keys.getKeySet();
+    const encryptionKey = this.keys.getKeySet()?.encryptionKey;
     const keyIndex = this.keys.getCurrentKeyIndex();
 
     if (encryptionKey) {
@@ -280,46 +274,68 @@ export class FrameCryptor extends BaseFrameCryptor {
     const data = new Uint8Array(encodedFrame.data);
     const keyIndex = data[encodedFrame.data.byteLength - 1];
 
-    if (this.keys.getKeySet(keyIndex) && this.keys.hasValidKey) {
-      try {
-        const decodedFrame = await this.decryptFrame(encodedFrame, keyIndex);
-        if (decodedFrame) {
-          return controller.enqueue(decodedFrame);
+    const keys = this.keys;
+    const keySet = keys.getKeySet(keyIndex);
+    if (!keySet) {
+      return;
+    }
+    try {
+      const decodedFrame = await this.decryptFrame(encodedFrame, keyIndex, keySet);
+      if (decodedFrame && keys === this.keys) {
+        keys.decryptionSuccess(keySet);
+        return controller.enqueue(decodedFrame);
+      }
+    } catch (error) {
+      if (error instanceof CryptorError && error.reason === CryptorErrorReason.InvalidKey) {
+        if (!keys.isRatchetExhausted(keySet) && keys.getKeySet(keyIndex) === keySet) {
+          keys.markRatchetExhausted(keySet);
+          this.emit(CryptorEvent.Error, error);
         }
-      } catch (error) {
-        if (error instanceof CryptorError && error.reason === CryptorErrorReason.InvalidKey) {
-          if (this.keys.hasValidKey) {
-            workerLogger.warn('invalid key');
-            this.emit(
-              CryptorEvent.Error,
-              new CryptorError(
-                `invalid key for participant ${this.participantId}`,
-                CryptorErrorReason.InvalidKey,
-              ),
-            );
-            this.keys.hasValidKey = false;
-          }
-        } else {
-          workerLogger.warn('decoding frame failed', { error });
-        }
+      } else {
+        workerLogger.warn('decoding frame failed', { error });
       }
     }
-
-    return controller.enqueue(encodedFrame);
   }
 
-  /**
-   * Function that will decrypt the given encoded frame. If the decryption fails, it will
-   * ratchet the key for up to RATCHET_WINDOW_SIZE times.
-   */
-  async decryptFrame(
+  private async decryptFrame(
     encodedFrame: RTCEncodedVideoFrame | RTCEncodedAudioFrame,
     keyIndex: number,
-    initialMaterial: KeySet | undefined = undefined,
-    ratchetOpts: DecodeRatchetOptions = { ratchetCount: 0 },
-  ): Promise<RTCEncodedVideoFrame | RTCEncodedAudioFrame | undefined> {
-    const keySet = this.keys.getKeySet(keyIndex);
+    initialKey: KeySet,
+  ) {
+    const keys = this.keys;
+    let candidate = initialKey;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await this.decryptWithKey(encodedFrame, candidate.encryptionKey);
+      } catch {
+        if (keys !== this.keys || keys.getKeySet(keyIndex) !== initialKey) return;
+        if (
+          keys.isRatchetExhausted(initialKey) ||
+          attempt >= this.keyProviderOptions.ratchetWindowSize
+        ) {
+          throw new CryptorError(
+            `invalid key for participant ${this.participantId}`,
+            CryptorErrorReason.InvalidKey,
+          );
+        }
+        candidate = await keys.deriveNextKey(candidate);
+        continue;
+      }
 
+      // Never install a speculative key or overwrite a key that arrived mid-search.
+      if (keys !== this.keys || keys.getKeySet(keyIndex) !== initialKey) return;
+      if (candidate !== initialKey) {
+        keys.setKeySet(candidate, keyIndex, true);
+        keys.setCurrentKeyIndex(keyIndex);
+      }
+      return encodedFrame;
+    }
+  }
+
+  private async decryptWithKey(
+    encodedFrame: RTCEncodedVideoFrame | RTCEncodedAudioFrame,
+    encryptionKey: CryptoKey,
+  ) {
     // Construct frame trailer. Similar to the frame header described in
     // https://tools.ietf.org/html/draft-omara-sframe-00#section-4.2
     // but we put it at the end.
@@ -328,103 +344,41 @@ export class FrameCryptor extends BaseFrameCryptor {
     // payload  |IV...(length = IV_LENGTH)|R|IV_LENGTH|KID |
     // ---------+-------------------------+-+---------+----
 
-    try {
-      const frameHeader = new Uint8Array(
-        encodedFrame.data,
-        0,
-        this.getUnencryptedBytes(encodedFrame),
-      );
-      const frameTrailer = new Uint8Array(encodedFrame.data, encodedFrame.data.byteLength - 2, 2);
+    const frameHeader = new Uint8Array(
+      encodedFrame.data,
+      0,
+      this.getUnencryptedBytes(encodedFrame),
+    );
+    const frameTrailer = new Uint8Array(encodedFrame.data, encodedFrame.data.byteLength - 2, 2);
 
-      const ivLength = frameTrailer[0];
-      const iv = new Uint8Array(
-        encodedFrame.data,
-        encodedFrame.data.byteLength - ivLength - frameTrailer.byteLength,
-        ivLength,
-      );
+    const ivLength = frameTrailer[0];
+    const iv = new Uint8Array(
+      encodedFrame.data,
+      encodedFrame.data.byteLength - ivLength - frameTrailer.byteLength,
+      ivLength,
+    );
 
-      const cipherTextStart = frameHeader.byteLength;
-      const cipherTextLength =
-        encodedFrame.data.byteLength -
-        (frameHeader.byteLength + ivLength + frameTrailer.byteLength);
+    const cipherTextStart = frameHeader.byteLength;
+    const cipherTextLength =
+      encodedFrame.data.byteLength - (frameHeader.byteLength + ivLength + frameTrailer.byteLength);
 
-      const plainText = await crypto.subtle.decrypt(
-        {
-          name: ENCRYPTION_ALGORITHM,
-          iv,
-          additionalData: new Uint8Array(encodedFrame.data, 0, frameHeader.byteLength),
-        },
-        ratchetOpts.encryptionKey ?? keySet.encryptionKey,
-        new Uint8Array(encodedFrame.data, cipherTextStart, cipherTextLength),
-      );
+    const plainText = await crypto.subtle.decrypt(
+      {
+        name: ENCRYPTION_ALGORITHM,
+        iv,
+        additionalData: new Uint8Array(encodedFrame.data, 0, frameHeader.byteLength),
+      },
+      encryptionKey,
+      new Uint8Array(encodedFrame.data, cipherTextStart, cipherTextLength),
+    );
 
-      const newData = new ArrayBuffer(frameHeader.byteLength + plainText.byteLength);
-      const newUint8 = new Uint8Array(newData);
+    const newData = new ArrayBuffer(frameHeader.byteLength + plainText.byteLength);
+    const newUint8 = new Uint8Array(newData);
 
-      newUint8.set(new Uint8Array(encodedFrame.data, 0, frameHeader.byteLength));
-      newUint8.set(new Uint8Array(plainText), frameHeader.byteLength);
+    newUint8.set(new Uint8Array(encodedFrame.data, 0, frameHeader.byteLength));
+    newUint8.set(new Uint8Array(plainText), frameHeader.byteLength);
 
-      encodedFrame.data = newData;
-
-      return encodedFrame;
-    } catch (error: any) {
-      if (this.keyProviderOptions.ratchetWindowSize > 0) {
-        if (ratchetOpts.ratchetCount < this.keyProviderOptions.ratchetWindowSize) {
-          workerLogger.debug(
-            `ratcheting key attempt ${ratchetOpts.ratchetCount} of ${
-              this.keyProviderOptions.ratchetWindowSize
-            }, for kind ${encodedFrame instanceof RTCEncodedAudioFrame ? 'audio' : 'video'}`,
-          );
-
-          let ratchetedKeySet: KeySet | undefined;
-          if (keySet === this.keys.getKeySet(keyIndex)) {
-            // only ratchet if the currently set key is still the same as the one used to decrypt this frame
-            // if not, it might be that a different frame has already ratcheted and we try with that one first
-            const newMaterial = await this.keys.ratchetKey(keyIndex, false);
-
-            ratchetedKeySet = await deriveKeys(newMaterial, this.keyProviderOptions.ratchetSalt);
-          }
-
-          const frame = await this.decryptFrame(encodedFrame, keyIndex, initialMaterial || keySet, {
-            ratchetCount: ratchetOpts.ratchetCount + 1,
-            encryptionKey: ratchetedKeySet?.encryptionKey,
-          });
-          if (frame && ratchetedKeySet) {
-            this.keys.setKeySet(ratchetedKeySet, keyIndex, true);
-            // decryption was successful, set the new key index to reflect the ratcheted key set
-            this.keys.setCurrentKeyIndex(keyIndex);
-          }
-          return frame;
-        } else {
-          /**
-           * Since the key it is first send and only afterwards actually used for encrypting, there were
-           * situations when the decrypting failed due to the fact that the received frame was not encrypted
-           * yet and ratcheting, of course, did not solve the problem. So if we fail RATCHET_WINDOW_SIZE times,
-           * we come back to the initial key.
-           */
-          if (initialMaterial) {
-            workerLogger.debug('resetting to initial material');
-            this.keys.setKeyFromMaterial(initialMaterial.material, keyIndex);
-          }
-
-          this.keys.hasValidKey = false;
-
-          workerLogger.warn('maximum ratchet attempts exceeded, resetting key');
-          this.emit(
-            CryptorEvent.Error,
-            new CryptorError(
-              `valid key missing for participant ${this.participantId}`,
-              CryptorErrorReason.MissingKey,
-            ),
-          );
-        }
-      } else {
-        throw new CryptorError(
-          'Decryption failed, most likely because of an invalid key',
-          CryptorErrorReason.InvalidKey,
-        );
-      }
-    }
+    encodedFrame.data = newData;
   }
 
   /**

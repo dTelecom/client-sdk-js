@@ -70,6 +70,7 @@ import {
   getEmptyAudioStreamTrack,
   isCloud,
   isSafari,
+  isSafariBased,
   isWeb,
   sleep,
   supportsSetSinkId,
@@ -131,6 +132,10 @@ class Room extends EventEmitter<RoomEventCallbacks> {
   private audioEnabled = true;
 
   private audioContext?: AudioContext;
+
+  private silentAudio?: HTMLAudioElement;
+
+  private releaseSilentAudio?: () => void;
 
   /** used for aborting pending connections to a LiveKit server */
   private abortController?: AbortController;
@@ -196,7 +201,7 @@ class Room extends EventEmitter<RoomEventCallbacks> {
         unwrapConstraint(this.options.audioCaptureDefaults.deviceId),
       );
     }
-    if (this.options.audioOutput?.deviceId) {
+    if (this.options.audioOutput?.deviceId && !isSafariBased()) {
       this.switchActiveDevice('audiooutput', unwrapConstraint(this.options.audioOutput.deviceId));
     }
 
@@ -627,6 +632,7 @@ class Room extends EventEmitter<RoomEventCallbacks> {
     const unlock = await this.disconnectLock.lock();
     try {
       if (this.state === ConnectionState.Disconnected) {
+        this.releaseAudio();
         await this.options.nativeEncryption?.dispose();
         log.debug('already disconnected');
         return;
@@ -763,6 +769,57 @@ class Room extends EventEmitter<RoomEventCallbacks> {
     await this.disconnect();
   };
 
+  private releaseAudio() {
+    this.releaseSilentAudio?.();
+    const context = this.audioContext;
+    this.audioContext = undefined;
+    if (context && context.state !== 'closed' && typeof this.options.expWebAudioMix === 'boolean') {
+      context.close().catch((error) => log.warn('could not close audio context', error));
+    }
+  }
+
+  private tryStartAudio = () => {
+    if (!isWeb()) return;
+    // A user gesture may still be required. startAudio reports this to the UI.
+    this.startAudio().catch((error) => log.debug('audio playback still blocked', error));
+  };
+
+  // iOS can suspend remote playback when the last active audio source disappears.
+  // Use the room's existing context so a separate context cannot outlive this room.
+  private ensureSilentAudio(context: AudioContext) {
+    if (this.silentAudio) return this.silentAudio;
+    const element = document.createElement('audio');
+    const destination = context.createMediaStreamDestination();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    gain.gain.value = 0;
+    oscillator.connect(gain);
+    gain.connect(destination);
+    oscillator.start();
+    element.autoplay = true;
+    element.hidden = true;
+    element.srcObject = destination.stream;
+    document.body.append(element);
+    const onVisibilityChange = () => {
+      element.srcObject = document.hidden ? null : destination.stream;
+      if (!document.hidden) this.tryStartAudio();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    this.releaseSilentAudio = () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      oscillator.stop();
+      oscillator.disconnect();
+      gain.disconnect();
+      destination.stream.getTracks().forEach((track) => track.stop());
+      element.srcObject = null;
+      element.remove();
+      this.silentAudio = undefined;
+      this.releaseSilentAudio = undefined;
+    };
+    this.silentAudio = element;
+    return element;
+  }
+
   /**
    * Browsers have different policies regarding audio playback. Most requiring
    * some form of user interaction (click/tap/etc).
@@ -771,31 +828,11 @@ class Room extends EventEmitter<RoomEventCallbacks> {
    * - `getUserMedia`
    */
   async startAudio() {
-    await this.acquireAudioContext();
-    const elements: Array<HTMLMediaElement> = [];
-    const browser = getBrowser();
-    if (browser && browser.os === 'iOS') {
-      /**
-       * iOS blocks audio element playback if
-       * - user is not publishing audio themselves and
-       * - no other audio source is playing
-       *
-       * as a workaround, we create an audio element with an empty track, so that
-       * silent audio is always playing
-       */
-      const audioId = 'livekit-dummy-audio-el';
-      let dummyAudioEl = document.getElementById(audioId) as HTMLAudioElement | null;
-      if (!dummyAudioEl) {
-        dummyAudioEl = document.createElement('audio');
-        dummyAudioEl.id = audioId;
-        dummyAudioEl.autoplay = true;
-        dummyAudioEl.hidden = true;
-        const track = getEmptyAudioStreamTrack();
-        track.enabled = true;
-        dummyAudioEl.srcObject = new MediaStream([track]);
-        document.body.append(dummyAudioEl);
-      }
-      elements.push(dummyAudioEl);
+    // Start playback within the current user gesture, before awaiting context.resume().
+    const contextReady = this.acquireAudioContext();
+    const elements: HTMLMediaElement[] = [];
+    if (getBrowser()?.os === 'iOS' && this.audioContext) {
+      elements.push(this.ensureSilentAudio(this.audioContext));
     }
 
     this.participants.forEach((p) => {
@@ -810,9 +847,10 @@ class Room extends EventEmitter<RoomEventCallbacks> {
 
     try {
       await Promise.all([
-        this.acquireAudioContext(),
+        contextReady,
         ...elements.map((e) => {
-          e.muted = false;
+          // A mixed track plays through the Web Audio graph, never a second time here.
+          if (!this.options.expWebAudioMix) e.muted = false;
           return e.play();
         }),
       ]);
@@ -889,6 +927,7 @@ class Room extends EventEmitter<RoomEventCallbacks> {
       }
     } else if (kind === 'audiooutput') {
       if (
+        isSafariBased() ||
         (!supportsSetSinkId() && !this.options.expWebAudioMix) ||
         (this.options.expWebAudioMix && this.audioContext && !('setSinkId' in this.audioContext))
       ) {
@@ -931,6 +970,7 @@ class Room extends EventEmitter<RoomEventCallbacks> {
       .on(ParticipantEvent.LocalTrackUnpublished, this.onLocalTrackUnpublished)
       .on(ParticipantEvent.ConnectionQualityChanged, this.onLocalConnectionQualityChanged)
       .on(ParticipantEvent.MediaDevicesError, this.onMediaDevicesError)
+      .on(ParticipantEvent.AudioStreamAcquired, this.tryStartAudio)
       .on(
         ParticipantEvent.ParticipantPermissionsChanged,
         this.onLocalParticipantPermissionsChanged,
@@ -1134,6 +1174,7 @@ class Room extends EventEmitter<RoomEventCallbacks> {
         .off(ParticipantEvent.LocalTrackUnpublished, this.onLocalTrackUnpublished)
         .off(ParticipantEvent.ConnectionQualityChanged, this.onLocalConnectionQualityChanged)
         .off(ParticipantEvent.MediaDevicesError, this.onMediaDevicesError)
+        .off(ParticipantEvent.AudioStreamAcquired, this.tryStartAudio)
         .off(
           ParticipantEvent.ParticipantPermissionsChanged,
           this.onLocalParticipantPermissionsChanged,
@@ -1145,10 +1186,7 @@ class Room extends EventEmitter<RoomEventCallbacks> {
 
       this.participants.clear();
       this.activeSpeakers = [];
-      if (this.audioContext && typeof this.options.expWebAudioMix === 'boolean') {
-        this.audioContext.close();
-        this.audioContext = undefined;
-      }
+      this.releaseAudio();
       if (isWeb()) {
         window.removeEventListener('beforeunload', this.onPageLeave);
         window.removeEventListener('pagehide', this.onPageLeave);
@@ -1381,6 +1419,8 @@ class Room extends EventEmitter<RoomEventCallbacks> {
 
     const kinds: MediaDeviceKind[] = ['audiooutput', 'audioinput', 'videoinput'];
     for (let kind of kinds) {
+      // Avoid changing Safari's output both on default changes and on device removal.
+      if (kind === 'audiooutput' && isSafariBased()) continue;
       const targetSource = kindToSource(kind);
       const targetPublication = this.localParticipant.getTrack(targetSource);
       if (targetPublication && targetPublication.track?.isUserProvided) {
@@ -1462,6 +1502,7 @@ class Room extends EventEmitter<RoomEventCallbacks> {
       }
     }
 
+    if (!this.audioContext) return;
     if (this.options.expWebAudioMix) {
       this.participants.forEach((participant) => participant.setAudioContext(this.audioContext));
     }

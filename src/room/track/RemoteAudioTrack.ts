@@ -1,4 +1,3 @@
-import log from '../../logger';
 import { TrackEvent } from '../events';
 import { computeBitrate } from '../stats';
 import type { AudioReceiverStats } from '../stats';
@@ -55,7 +54,7 @@ export default class RemoteAudioTrack extends RemoteTrack {
    * gets the volume of attached audio elements (loudest)
    */
   getVolume(): number {
-    if (this.elementVolume) {
+    if (this.elementVolume !== undefined) {
       return this.elementVolume;
     }
     let highestVolume = 0;
@@ -93,16 +92,15 @@ export default class RemoteAudioTrack extends RemoteTrack {
     } else {
       super.attach(element);
     }
-    if (this.elementVolume) {
+    if (this.elementVolume !== undefined) {
       element.volume = this.elementVolume;
     }
     if (this.sinkId && supportsSetSinkId(element)) {
       /* @ts-ignore */
       element.setSinkId(this.sinkId);
     }
-    if (this.audioContext && needsNewWebAudioConnection) {
-      log.debug('using audio context mapping');
-      this.connectWebAudio(this.audioContext, element);
+    if (this.audioContext) {
+      if (needsNewWebAudioConnection) this.connectWebAudio(this.audioContext, element);
       element.volume = 0;
       element.muted = true;
     }
@@ -144,7 +142,12 @@ export default class RemoteAudioTrack extends RemoteTrack {
    * @experimental
    */
   setAudioContext(audioContext: AudioContext | undefined) {
+    if (audioContext === this.audioContext) return;
     this.audioContext = audioContext;
+    for (const element of this.attachedElements) {
+      element.muted = !!audioContext;
+      element.volume = audioContext ? 0 : this.elementVolume ?? 1;
+    }
     if (audioContext && this.attachedElements.length > 0) {
       this.connectWebAudio(audioContext, this.attachedElements[0]);
     } else if (!audioContext) {
@@ -177,7 +180,7 @@ export default class RemoteAudioTrack extends RemoteTrack {
     lastNode.connect(this.gainNode);
     this.gainNode.connect(context.destination);
 
-    if (this.elementVolume) {
+    if (this.elementVolume !== undefined) {
       this.gainNode.gain.setTargetAtTime(this.elementVolume, 0, 0.1);
     }
 

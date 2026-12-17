@@ -1,13 +1,13 @@
-import { ClientInfo, ClientInfo_SDK, DisconnectReason } from '../proto/livekit_models'
+import { ClientInfo, ClientInfo_SDK, DisconnectReason } from '../proto/livekit_models';
 import { getBrowser } from '../utils/browserParser';
 import { protocolVersion, version } from '../version';
+import type { ConnectionError } from './errors';
+import { ConnectionErrorReason } from './errors';
 import type LocalAudioTrack from './track/LocalAudioTrack';
 import type RemoteAudioTrack from './track/RemoteAudioTrack';
 import { VideoCodec, videoCodecs } from './track/options';
 import { getNewAudioContext } from './track/utils';
 import type { LiveKitReactNativeInfo } from './types';
-import type { ConnectionError } from './errors'
-import { ConnectionErrorReason } from './errors'
 
 const separator = '|';
 export const ddExtensionURI =
@@ -83,8 +83,14 @@ export function isSVCCodec(codec?: string): boolean {
   return codec === 'av1' || codec === 'vp9';
 }
 
+// Safari can expose setSinkId but disrupt playback when it is called on device changes.
+export function isSafariBased(): boolean {
+  const browser = getBrowser();
+  return browser?.name === 'Safari' || browser?.os === 'iOS';
+}
+
 export function supportsSetSinkId(elm?: HTMLMediaElement): boolean {
-  if (!document) {
+  if (!isWeb() || isSafariBased()) {
     return false;
   }
   if (!elm) {

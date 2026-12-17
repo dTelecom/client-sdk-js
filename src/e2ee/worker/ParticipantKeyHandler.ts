@@ -28,7 +28,9 @@ export class ParticipantKeyHandler extends EventEmitter<ParticipantKeyHandlerCal
 
   private participantId: string | undefined;
 
-  hasValidKey: boolean;
+  // A bad frame must not disable later frames or other key slots. Avoid repeating
+  // a whole key search until this key authenticates a frame or is replaced.
+  private exhausted = new WeakSet<KeySet>();
 
   constructor(
     participantId: string | undefined,
@@ -42,87 +44,70 @@ export class ParticipantKeyHandler extends EventEmitter<ParticipantKeyHandlerCal
     this.keyProviderOptions = keyProviderOptions;
     this.ratchetPromiseMap = new Map();
     this.participantId = participantId;
-    this.hasValidKey = false;
   }
 
   setEnabled(enabled: boolean) {
     this.enabled = enabled;
   }
 
-  /**
-   * Ratchets the current key (or the one at keyIndex if provided) and
-   * returns the ratcheted material
-   * if `setKey` is true (default), it will also set the ratcheted key directly on the crypto key ring
-   * @param keyIndex
-   * @param setKey
-   */
-  ratchetKey(keyIndex?: number, setKey = true): Promise<CryptoKey> {
-    const currentKeyIndex = (keyIndex ??= this.getCurrentKeyIndex());
+  // Receiver searches derive successive candidates without committing them.
+  async deriveNextKey(key: KeySet) {
+    const { material } = key;
+    const { ratchetSalt } = this.keyProviderOptions;
+    const next = await importKey(
+      await ratchet(material, ratchetSalt),
+      material.algorithm.name,
+      'derive',
+    );
+    return deriveKeys(next, ratchetSalt);
+  }
 
-    const existingPromise = this.ratchetPromiseMap.get(currentKeyIndex);
-    if (typeof existingPromise !== 'undefined') {
-      return existingPromise;
-    }
-    const ratchetPromise = new Promise<CryptoKey>(async (resolve, reject) => {
-      try {
-        const currentMaterial = this.getKeySet(currentKeyIndex).material;
-        const newMaterial = await importKey(
-          await ratchet(currentMaterial, this.keyProviderOptions.ratchetSalt),
-          currentMaterial.algorithm.name,
-          'derive',
-        );
-
-        if (setKey) {
-          this.setKeyFromMaterial(newMaterial, currentKeyIndex, true);
+  ratchetKey(keyIndex = this.currentKeyIndex): Promise<CryptoKey> {
+    const existing = this.ratchetPromiseMap.get(keyIndex);
+    if (existing) return existing;
+    const initial = this.getKeySet(keyIndex);
+    const pending = this.deriveNextKey(initial)
+      .then((next) => {
+        if (this.getKeySet(keyIndex) === initial) {
+          this.setKeySet(next, keyIndex, true);
+          this.setCurrentKeyIndex(keyIndex);
         }
-        this.emit('keyRatcheted', newMaterial, keyIndex, this.participantId);
-        resolve(newMaterial);
-      } catch (e) {
-        reject(e);
-      } finally {
-        this.ratchetPromiseMap.delete(currentKeyIndex);
-      }
-    });
-    this.ratchetPromiseMap.set(currentKeyIndex, ratchetPromise);
-    return ratchetPromise;
+        return next.material;
+      })
+      .finally(() => this.ratchetPromiseMap.delete(keyIndex));
+    this.ratchetPromiseMap.set(keyIndex, pending);
+    return pending;
   }
 
-  /**
-   * takes in a key material with `deriveBits` and `deriveKey` set as key usages
-   * and derives encryption keys from the material and sets it on the key ring buffer
-   * together with the material
-   * also resets the valid key property and updates the currentKeyIndex
-   */
   async setKey(material: CryptoKey, keyIndex = 0) {
-    await this.setKeyFromMaterial(material, keyIndex);
-    this.hasValidKey = true;
-  }
-
-  /**
-   * takes in a key material with `deriveBits` and `deriveKey` set as key usages
-   * and derives encryption keys from the material and sets it on the key ring buffer
-   * together with the material
-   * also updates the currentKeyIndex
-   */
-  async setKeyFromMaterial(material: CryptoKey, keyIndex = 0, emitRatchetEvent = false) {
     workerLogger.debug('setting new key');
-    if (keyIndex >= 0) {
-      this.currentKeyIndex = keyIndex % this.cryptoKeyRing.length;
-    }
+    const slot = keyIndex < 0 ? this.currentKeyIndex : keyIndex % this.cryptoKeyRing.length;
+    this.currentKeyIndex = slot;
     const keySet = await deriveKeys(material, this.keyProviderOptions.ratchetSalt);
-    this.setKeySet(keySet, this.currentKeyIndex, emitRatchetEvent);
+    this.setKeySet(keySet, slot);
   }
 
-  async setKeySet(keySet: KeySet, keyIndex: number, emitRatchetEvent = false) {
+  setKeySet(keySet: KeySet, keyIndex: number, emitRatchetEvent = false) {
     this.cryptoKeyRing[keyIndex % this.cryptoKeyRing.length] = keySet;
     if (emitRatchetEvent) {
       this.emit('keyRatcheted', keySet.material, keyIndex, this.participantId);
     }
   }
 
-  async setCurrentKeyIndex(index: number) {
+  setCurrentKeyIndex(index: number) {
     this.currentKeyIndex = index % this.cryptoKeyRing.length;
-    this.hasValidKey = true;
+  }
+
+  isRatchetExhausted(key: KeySet) {
+    return this.exhausted.has(key);
+  }
+
+  markRatchetExhausted(key: KeySet) {
+    this.exhausted.add(key);
+  }
+
+  decryptionSuccess(key: KeySet) {
+    this.exhausted.delete(key);
   }
 
   isEnabled() {

@@ -1,5 +1,5 @@
 import { workerLogger } from '../../logger';
-import { KEY_PROVIDER_DEFAULTS } from '../constants';
+import { KEYRING_SIZE, KEY_PROVIDER_DEFAULTS } from '../constants';
 import { CryptorErrorReason } from '../errors';
 import type {
   E2EEWorkerMessage,
@@ -12,17 +12,15 @@ import type {
 import { FrameCryptor } from './FrameCryptor';
 import { ParticipantKeyHandler } from './ParticipantKeyHandler';
 
-const participantCryptors: FrameCryptor[] = [];
-const participantKeys: Map<string, ParticipantKeyHandler> = new Map();
+const cryptors = {
+  encode: new Map<string, FrameCryptor>(),
+  decode: new Map<string, FrameCryptor>(),
+};
+const participantKeys = new Map<string | undefined, ParticipantKeyHandler>();
+const sharedKeys = new Map<number, CryptoKey>();
 
-let publishCryptors: FrameCryptor[] = [];
-let publisherKeys: ParticipantKeyHandler;
-
-let isEncryptionEnabled: boolean = false;
-
-let useSharedKey: boolean = false;
-
-let sharedKey: CryptoKey | undefined;
+let publisherId: string | undefined;
+let isEncryptionEnabled = false;
 
 let keyProviderOptions: KeyProviderOptions = KEY_PROVIDER_DEFAULTS;
 
@@ -35,14 +33,11 @@ onmessage = (ev) => {
     case 'init':
       workerLogger.info('worker initialized');
       keyProviderOptions = data.keyProviderOptions;
-      useSharedKey = !!data.keyProviderOptions.sharedKey;
       // acknowledge init successful
       const enableMsg: EnableMessage = {
         kind: 'enable',
         data: { enabled: isEncryptionEnabled },
       };
-      publisherKeys = new ParticipantKeyHandler(undefined, isEncryptionEnabled, keyProviderOptions);
-      publisherKeys.on('keyRatcheted', emitRatchetedKeys);
       postMessage(enableMsg);
       break;
     case 'enable':
@@ -52,18 +47,8 @@ onmessage = (ev) => {
       postMessage(ev.data);
       break;
     case 'decode':
-      let cryptor = getTrackCryptor(data.participantId, data.trackId);
-      cryptor.setupTransform(
-        kind,
-        data.readableStream,
-        data.writableStream,
-        data.trackId,
-        data.codec,
-      );
-      break;
     case 'encode':
-      let pubCryptor = getPublisherCryptor(data.trackId);
-      pubCryptor.setupTransform(
+      getTrackCryptor(kind, data.participantId, data.trackId).setupTransform(
         kind,
         data.readableStream,
         data.writableStream,
@@ -72,7 +57,7 @@ onmessage = (ev) => {
       );
       break;
     case 'setKey':
-      if (useSharedKey) {
+      if (keyProviderOptions.sharedKey) {
         workerLogger.debug('set shared key');
         setSharedKey(data.key, data.keyIndex);
       } else if (data.participantId) {
@@ -82,103 +67,83 @@ onmessage = (ev) => {
       }
       break;
     case 'removeTransform':
-      unsetCryptorParticipant(data.trackId);
+      const receiver = cryptors.decode.get(data.trackId);
+      if (receiver?.getParticipantId() === data.participantId) receiver.unsetParticipant();
       break;
     case 'updateCodec':
-      getTrackCryptor(data.participantId, data.trackId).setVideoCodec(data.codec);
+      getTrackCryptor('decode', data.participantId, data.trackId).setVideoCodec(data.codec);
       break;
     case 'setRTPMap':
-      publishCryptors.forEach((cr) => {
+      cryptors.encode.forEach((cr) => {
         cr.setRtpMap(data.map);
       });
       break;
     case 'ratchetRequest':
-      handleRatchetRequest(data);
+      handleRatchetRequest(data).catch((error) => postMessage({ kind: 'error', data: { error } }));
+      break;
     default:
       break;
   }
 };
 
 async function handleRatchetRequest(data: RatchetRequestMessage['data']) {
-  const keyHandler = getParticipantKeyHandler(data.participantId);
-  await keyHandler.ratchetKey(data.keyIndex);
-  keyHandler.hasValidKey = true;
+  await getParticipantKeyHandler(data.participantId ?? publisherId).ratchetKey(data.keyIndex);
 }
 
-function getTrackCryptor(participantId: string, trackId: string) {
-  let cryptor = participantCryptors.find((c) => c.getTrackId() === trackId);
-  if (!cryptor) {
-    workerLogger.info('creating new cryptor for', { participantId });
-    if (!keyProviderOptions) {
-      throw Error('Missing keyProvider options');
+function getTrackCryptor(operation: 'encode' | 'decode', participantId: string, trackId: string) {
+  const tracks = cryptors[operation];
+  if (operation === 'encode') {
+    // Local enable and shared-key ratchet messages can precede the first publication.
+    const pending = participantKeys.get(undefined);
+    if (pending && keyProviderOptions.sharedKey) {
+      participantKeys.set(participantId, pending);
+      participantKeys.delete(undefined);
     }
-    cryptor = new FrameCryptor({
-      participantId,
-      keys: getParticipantKeyHandler(participantId),
-      keyProviderOptions,
-    });
-
-    setupCryptorErrorEvents(cryptor);
-    participantCryptors.push(cryptor);
-  } else if (participantId !== cryptor.getParticipantId()) {
-    // assign new participant id to track cryptor and pass in correct key handler
-    cryptor.setParticipant(participantId, getParticipantKeyHandler(participantId));
+    publisherId = participantId;
   }
-  if (sharedKey) {
+  const keys = getParticipantKeyHandler(participantId);
+  if (operation === 'encode') keys.setEnabled(isEncryptionEnabled);
+  let cryptor = tracks.get(trackId);
+  if (!cryptor) {
+    cryptor = new FrameCryptor({ participantId, keys, keyProviderOptions });
+    setupCryptorErrorEvents(cryptor);
+    tracks.set(trackId, cryptor);
+  } else if (participantId !== cryptor.getParticipantId()) {
+    cryptor.setParticipant(participantId, keys);
   }
   return cryptor;
 }
 
 function getParticipantKeyHandler(participantId?: string) {
-  if (!participantId) {
-    return publisherKeys!;
-  }
   let keys = participantKeys.get(participantId);
   if (!keys) {
     keys = new ParticipantKeyHandler(participantId, true, keyProviderOptions);
-    if (sharedKey) {
-      keys.setKey(sharedKey);
+    keys.on('keyRatcheted', (material, index) => {
+      if (participantKeys.get(publisherId) === keys) emitRatchetedKeys(material, index);
+    });
+    for (const [index, key] of sharedKeys) {
+      keys.setKey(key, index);
     }
     participantKeys.set(participantId, keys);
   }
   return keys;
 }
 
-function unsetCryptorParticipant(trackId: string) {
-  participantCryptors.find((c) => c.getTrackId() === trackId)?.unsetParticipant();
-}
-
-function getPublisherCryptor(trackId: string) {
-  let publishCryptor = publishCryptors.find((cryptor) => cryptor.getTrackId() === trackId);
-  if (!publishCryptor) {
-    if (!keyProviderOptions) {
-      throw new TypeError('Missing keyProvider options');
-    }
-    publishCryptor = new FrameCryptor({
-      keys: publisherKeys!,
-      participantId: 'publisher',
-      keyProviderOptions,
-    });
-    setupCryptorErrorEvents(publishCryptor);
-    publishCryptors.push(publishCryptor);
-  }
-  return publishCryptor;
-}
-
 function setEncryptionEnabled(enable: boolean, participantId?: string) {
   if (!participantId) {
     isEncryptionEnabled = enable;
-    publisherKeys.setEnabled(enable);
+    if (publisherId) getParticipantKeyHandler(publisherId).setEnabled(enable);
   } else {
     getParticipantKeyHandler(participantId).setEnabled(enable);
   }
 }
 
-function setSharedKey(key: CryptoKey, index?: number) {
-  workerLogger.debug('setting shared key');
-  sharedKey = key;
-  publisherKeys?.setKey(key, index);
-  for (const [, keyHandler] of participantKeys) {
+function setSharedKey(key: CryptoKey, index = 0) {
+  // Keep the most recently set slot last when a participant arrives later.
+  index %= KEYRING_SIZE;
+  sharedKeys.delete(index);
+  sharedKeys.set(index, key);
+  for (const keyHandler of participantKeys.values()) {
     keyHandler.setKey(key, index);
   }
 }
@@ -197,7 +162,6 @@ function emitRatchetedKeys(material: CryptoKey, keyIndex?: number) {
   const msg: RatchetMessage = {
     kind: `ratchetKey`,
     data: {
-      // participantId,
       keyIndex,
       material,
     },
@@ -215,8 +179,7 @@ if (self.RTCTransformEvent) {
     workerLogger.debug('transformer', transformer);
     transformer.handled = true;
     const { kind, participantId, trackId, codec } = transformer.options;
-    const cryptor =
-      kind === 'encode' ? getPublisherCryptor(trackId) : getTrackCryptor(participantId, trackId);
+    const cryptor = getTrackCryptor(kind, participantId, trackId);
     workerLogger.debug('transform', { codec });
     cryptor.setupTransform(kind, transformer.readable, transformer.writable, trackId, codec);
   };
