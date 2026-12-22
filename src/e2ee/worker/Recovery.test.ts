@@ -1,16 +1,11 @@
 /**
- * @jest-environment node
+ * @vitest-environment node
  */
 import { KEY_PROVIDER_DEFAULTS } from '../constants';
 import { CryptorErrorReason } from '../errors';
 import { importKey } from '../utils';
 import { FrameCryptor } from './FrameCryptor';
 import { ParticipantKeyHandler } from './ParticipantKeyHandler';
-
-if (!globalThis.crypto?.subtle)
-  Object.defineProperty(globalThis, 'crypto', {
-    value: jest.requireActual('node:crypto').webcrypto,
-  });
 
 const options = { ...KEY_PROVIDER_DEFAULTS, ratchetWindowSize: 2 };
 const material = (byte: number) => importKey(new Uint8Array(32).fill(byte), 'HKDF', 'derive');
@@ -24,8 +19,8 @@ const audio = () =>
 function endpoint() {
   const keys = new ParticipantKeyHandler('speaker', true, options);
   const cryptor = new FrameCryptor({ keys, participantId: 'speaker', keyProviderOptions: options });
-  const errors = jest.fn();
-  const enqueue = jest.fn();
+  const errors = vi.fn();
+  const enqueue = vi.fn();
   cryptor.on('cryptorError', errors);
   const controller = { enqueue } as unknown as TransformStreamDefaultController;
   return {
@@ -58,8 +53,8 @@ it('limits key searches per slot, drops invalid frames and recovers with the ori
   const receiver = endpoint();
   const sender = endpoint();
   const wrong = endpoint();
-  const search = jest.spyOn(receiver.keys, 'deriveNextKey');
-  const advance = jest.fn();
+  const search = vi.spyOn(receiver.keys, 'deriveNextKey');
+  const advance = vi.fn();
   receiver.keys.on('keyRatcheted', advance);
   for (const index of [1, 2]) {
     const key = await material(index);
@@ -91,7 +86,7 @@ it('commits only the authenticated key after a two-step ratchet', async () => {
   const key = await material(1);
   await sender.keys.setKey(key);
   await receiver.keys.setKey(key);
-  const advanced = jest.fn();
+  const advanced = vi.fn();
   receiver.keys.on('keyRatcheted', advanced);
   await sender.keys.ratchetKey();
   await sender.keys.ratchetKey();
@@ -103,14 +98,14 @@ it('commits only the authenticated key after a two-step ratchet', async () => {
 });
 
 it('routes both worker transports through the sender identity and isolates receiver state', async () => {
-  const post = jest.fn();
+  const post = vi.fn();
   const scope = Object.assign(globalThis, {
-    self: { RTCTransformEvent: true, onrtctransform: jest.fn() },
+    self: { RTCTransformEvent: true, onrtctransform: vi.fn() },
     postMessage: post,
-    onmessage: jest.fn(),
+    onmessage: vi.fn(),
   });
-  const setup = jest.spyOn(FrameCryptor.prototype, 'setupTransform').mockImplementation(() => {});
-  const install = jest.spyOn(ParticipantKeyHandler.prototype, 'setKey');
+  const setup = vi.spyOn(FrameCryptor.prototype, 'setupTransform').mockImplementation(() => {});
+  const install = vi.spyOn(ParticipantKeyHandler.prototype, 'setKey');
   const message = (kind: string, data: object) => scope.onmessage({ data: { kind, data } });
   try {
     await import('./e2ee.worker');
@@ -134,7 +129,7 @@ it('routes both worker transports through the sender identity and isolates recei
     expect(receiver).not.toBe(first);
     expect(receiver.getParticipantId()).toBe('listener');
     message('enable', { enabled: false, participantId: 'listener' });
-    const enqueue = jest.fn();
+    const enqueue = vi.fn();
     const destination = { enqueue } as unknown as TransformStreamDefaultController;
     for (const cryptor of [first, second]) {
       expect(cryptor.getParticipantId()).toBe('local-user');
@@ -162,6 +157,6 @@ it('routes both worker transports through the sender identity and isolates recei
     expect(enqueue).toHaveBeenCalledTimes(1);
     expect(new Uint8Array(encrypted.data)).toEqual(new Uint8Array(audio().data));
   } finally {
-    jest.restoreAllMocks();
+    vi.restoreAllMocks();
   }
 });

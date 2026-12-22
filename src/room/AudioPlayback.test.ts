@@ -13,7 +13,7 @@ const safari = 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/27.2 Safari
 const ios = 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1';
 
 function userAgent(ua: string) {
-  jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(ua);
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(ua);
 }
 
 function microphone(sid: string) {
@@ -27,13 +27,13 @@ function microphone(sid: string) {
 }
 
 afterEach(() => {
-  jest.restoreAllMocks();
+  vi.restoreAllMocks();
 });
 
 it('keeps the other microphone enabled and both subscriptions intact across repeated updates', () => {
   const steady = microphone('steady');
   const toggled = microphone('toggled');
-  const unmuted = jest.fn();
+  const unmuted = vi.fn();
   toggled.pub.on(TrackEvent.Unmuted, unmuted);
   for (let i = 0; i < 5; i++) {
     for (const mute of [true, true, false, false]) {
@@ -51,7 +51,7 @@ it.each([safari, ios, 'CriOS/145.0 Mobile/15E148 Safari/604.1'])(
   'leaves audio output to WebKit even if setSinkId is exposed (%s)',
   async (ua) => {
     userAgent(ua);
-    const el = Object.assign(document.createElement('audio'), { setSinkId: jest.fn() });
+    const el = Object.assign(document.createElement('audio'), { setSinkId: vi.fn() });
     expect(supportsSetSinkId(el)).toBe(false);
     const mic = microphone('mic');
     mic.track.attachedElements.push(el);
@@ -61,9 +61,9 @@ it.each([safari, ios, 'CriOS/145.0 Mobile/15E148 Safari/604.1'])(
     await expect(room.switchActiveDevice('audiooutput', 'new')).rejects.toThrow('setSinkId');
     const manager = DeviceManager.getInstance();
     const output = (deviceId: string) => ({ kind: 'audiooutput', deviceId } as MediaDeviceInfo);
-    jest.spyOn(manager, 'previousDevices', 'get').mockReturnValue([output('old')]);
-    jest.spyOn(manager, 'getDevices').mockResolvedValue([output('new')]);
-    const change = jest.spyOn(room, 'switchActiveDevice');
+    vi.spyOn(manager, 'previousDevices', 'get').mockReturnValue([output('old')]);
+    vi.spyOn(manager, 'getDevices').mockResolvedValue([output('new')]);
+    const change = vi.spyOn(room, 'switchActiveDevice');
     for (const id of ['old', 'removed']) {
       room.localParticipant.activeDeviceMap.set('audiooutput', id);
       await room['handleDeviceChange']();
@@ -75,7 +75,7 @@ it.each([safari, ios, 'CriOS/145.0 Mobile/15E148 Safari/604.1'])(
 
 it('keeps output selection available to supporting browsers', async () => {
   userAgent('Mozilla/5.0 Chrome/145.0.0.0 Safari/537.36');
-  const el = Object.assign(document.createElement('audio'), { setSinkId: jest.fn() });
+  const el = Object.assign(document.createElement('audio'), { setSinkId: vi.fn() });
   const mic = microphone('mic');
   mic.track.attachedElements.push(el);
   await mic.track.setSinkId('speaker');
@@ -85,7 +85,7 @@ it('keeps output selection available to supporting browsers', async () => {
 it('retries blocked playback on local capture and removes the listener on leave', async () => {
   const room = new Room();
   const element = document.createElement('audio');
-  const play = jest
+  const play = vi
     .spyOn(element, 'play')
     .mockRejectedValueOnce(new Error('blocked'))
     .mockResolvedValue(undefined);
@@ -96,7 +96,7 @@ it('retries blocked playback on local capture and removes the listener on leave'
   room.participants.set('peer', peer);
   room.state = ConnectionState.Connected;
   room['setupLocalParticipantEvents']();
-  const changed = jest.fn();
+  const changed = vi.fn();
   room.on(RoomEvent.AudioPlaybackStatusChanged, changed);
   room.localParticipant.emit(ParticipantEvent.AudioStreamAcquired);
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -113,18 +113,18 @@ it('retries blocked playback on local capture and removes the listener on leave'
 
 it('resumes iOS playback on foreground and releases the silent source on disconnect', async () => {
   userAgent(ios);
-  const stop = jest.fn();
-  const oscillator = { connect: jest.fn(), start: jest.fn(), stop, disconnect: jest.fn() };
+  const stop = vi.fn();
+  const oscillator = { connect: vi.fn(), start: vi.fn(), stop, disconnect: vi.fn() };
   const ctx = {
     state: 'running',
-    createGain: () => ({ gain: {}, connect: jest.fn(), disconnect: jest.fn() }),
+    createGain: () => ({ gain: {}, connect: vi.fn(), disconnect: vi.fn() }),
     createOscillator: () => oscillator,
     createMediaStreamDestination: () => ({ stream: { getTracks: () => [] } }),
-    close: jest.fn(),
+    close: vi.fn(),
   } as unknown as AudioContext;
   const room = new Room({ expWebAudioMix: { audioContext: ctx } });
-  const play = jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
-  const hidden = jest.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   await room.startAudio();
   hidden.mockReturnValue(true);
   document.dispatchEvent(new Event('visibilitychange'));

@@ -152,6 +152,12 @@ function handleDisconnect(reason?: DisconnectReason) {
 }
 ```
 
+### Reading the publisher count
+
+On dTelecom, `room.numPublishers` can return `0` even while participants publish tracks. The server sends a room key where this client expects a numeric count. The client skips the string and returns the default value. Treat zero as an unavailable count when deciding whether media is present.
+
+Use the track publications and events for the participants visible to your client. A client may see only part of the room, so counting those publications cannot establish a room-wide publisher total.
+
 ### Handling common track types
 
 There are shortcuts that make working with common track types simple. For a user's camera, microphone, and screen share, you can enable them with the following `LocalParticipant` methods:
@@ -329,7 +335,7 @@ For a local check, use Node 22.14.0 and Yarn 1.22.22. From the browser SDK repos
 
 ```sh
 yarn install --frozen-lockfile
-yarn test --runInBand
+yarn test
 yarn build
 work=$(mktemp -d)
 npm pack --pack-destination "$work" --silent

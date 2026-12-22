@@ -1,5 +1,5 @@
 /**
- * @jest-environment node
+ * @vitest-environment node
  */
 import { KEY_PROVIDER_DEFAULTS } from '../constants';
 import { FrameCryptor, isFrameServerInjected } from './FrameCryptor';
@@ -37,8 +37,8 @@ describe('receiver lifecycle', () => {
 
   it('forwards only the exact SFU Opus silence packet without consulting the key ring', async () => {
     const { keys, cryptor } = receiver();
-    const lookup = jest.spyOn(keys, 'getKeySet');
-    const enqueue = jest.fn();
+    const lookup = vi.spyOn(keys, 'getKeySet');
+    const enqueue = vi.fn();
     const destination = { enqueue } as unknown as TransformStreamDefaultController;
     const silence = new Uint8Array(80);
     silence.set([0xf8, 0xff, 0xfe]);
@@ -57,9 +57,9 @@ describe('receiver lifecycle', () => {
 
   it('ignores InvalidStateError only for a removed or superseded receiver stream', async () => {
     const { cryptor, keys } = receiver();
-    const onError = jest.fn();
+    const onError = vi.fn();
     cryptor.on('cryptorError', onError);
-    const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     function attach() {
       let source!: ReadableStreamDefaultController;
       const readable = new ReadableStream({

@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["sdp-transform", "ua-parser-js", "events", "vitest/globals"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.test.ts"],
+  "exclude": ["dist"]
+}

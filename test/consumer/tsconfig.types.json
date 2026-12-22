@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2020",
+    "module": "ESNext",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "types": [],
+    "esModuleInterop": true,
+    "noEmit": true
+  },
+  "files": ["consumer.ts"]
+}

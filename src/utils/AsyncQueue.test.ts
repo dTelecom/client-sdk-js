@@ -43,13 +43,9 @@ describe('asyncQueue', () => {
         task1threw = true;
       });
 
-    await queue
-      .run(async () => {
-        task2Executed = true;
-      })
-      .catch(() => {
-        fail('task 2 should not have thrown');
-      });
+    await queue.run(async () => {
+      task2Executed = true;
+    });
 
     expect(task1threw).toBeTruthy();
     expect(task2Executed).toBeTruthy();

@@ -11,21 +11,21 @@ import { Track } from './track/Track';
 function makeEncryption(): NativeMediaEncryption {
   return {
     hasKey: true,
-    bindRoom: jest.fn(),
-    configureSubscriber: jest.fn(),
-    attachSender: jest.fn(async () => {}),
-    activateSender: jest.fn(async () => {}),
-    attachReceiver: jest.fn(async () => {}),
-    releaseTransport: jest.fn(async () => {}),
-    dispose: jest.fn(async () => {}),
+    bindRoom: vi.fn(),
+    configureSubscriber: vi.fn(),
+    attachSender: vi.fn(async () => {}),
+    activateSender: vi.fn(async () => {}),
+    attachReceiver: vi.fn(async () => {}),
+    releaseTransport: vi.fn(async () => {}),
+    dispose: vi.fn(async () => {}),
   };
 }
 
 function publisher(room: Room) {
   const track = { kind: 'audio', id: 'mic' } as MediaStreamTrack;
   const sender = { track };
-  const transceiver = { sender, direction: 'inactive', stop: jest.fn() };
-  const pc = { addTransceiver: jest.fn(() => transceiver), signalingState: 'stable' };
+  const transceiver = { sender, direction: 'inactive', stop: vi.fn() };
+  const pc = { addTransceiver: vi.fn(() => transceiver), signalingState: 'stable' };
   room.engine.publisher = { pc } as unknown as PCTransport;
   return { pc, sender, track, transceiver };
 }
@@ -36,7 +36,7 @@ it('keeps the real capture track inactive until its encryptor is ready', async (
   const { pc, sender, track, transceiver } = publisher(room);
   let release!: () => void;
   const attaching = new Promise<void>((resolve) => {
-    (encryption.attachSender as jest.Mock).mockImplementation(() => {
+    vi.mocked(encryption.attachSender).mockImplementation(() => {
       resolve();
       return new Promise<void>((ready) => {
         release = ready;
@@ -65,7 +65,7 @@ it.each(['attachSender', 'activateSender'] as const)(
   'abandons the sender if %s fails',
   async (operation) => {
     const encryption = makeEncryption();
-    (encryption[operation] as jest.Mock).mockRejectedValue(new Error('unavailable'));
+    vi.mocked(encryption[operation]).mockRejectedValue(new Error('unavailable'));
     const room = new Room({ nativeEncryption: encryption });
     const { track, transceiver } = publisher(room);
     await expect(

@@ -31,7 +31,7 @@ describe('issuer-ranked signaling endpoints', () => {
 
   it('tries alternatives in order using the same grant and retains the primary for future reconnects', async () => {
     const room = new Room();
-    const attempt = jest
+    const attempt = vi
       .spyOn(room as any, 'attemptConnection')
       .mockRejectedValueOnce(unreachable)
       .mockRejectedValueOnce(unreachable)
@@ -52,7 +52,7 @@ describe('issuer-ranked signaling endpoints', () => {
     new ConnectionError('cancelled', ConnectionErrorReason.Cancelled),
   ])('stops after a definitive join error (%s)', async (error) => {
     const room = new Room();
-    const attempt = jest.spyOn(room as any, 'attemptConnection').mockRejectedValue(error);
+    const attempt = vi.spyOn(room as any, 'attemptConnection').mockRejectedValue(error);
     await expect(room.connect(primary, 'grant', options)).rejects.toBe(error);
     expect(attempt).toHaveBeenCalledTimes(1);
   });
@@ -60,7 +60,7 @@ describe('issuer-ranked signaling endpoints', () => {
   it('does not open a websocket for an already cancelled grant', async () => {
     const controller = new AbortController();
     controller.abort();
-    const socket = jest.spyOn(window, 'WebSocket');
+    const socket = vi.spyOn(window, 'WebSocket');
     try {
       await expect(
         new SignalClient().join(
@@ -82,7 +82,7 @@ describe('issuer-ranked signaling endpoints', () => {
 
   it('does not use stale issuer entries when reusing a room', async () => {
     const room = new Room();
-    const attempt = jest.spyOn(room as any, 'attemptConnection').mockRejectedValue(unreachable);
+    const attempt = vi.spyOn(room as any, 'attemptConnection').mockRejectedValue(unreachable);
     await expect(room.connect(primary, 'first', options)).rejects.toBe(unreachable);
     attempt.mockClear();
     await expect(room.connect(second, 'next')).rejects.toBe(unreachable);
@@ -98,18 +98,15 @@ describe('issuer-ranked signaling endpoints', () => {
       signalOpts: {},
       fallbackUrlProvider: new FallbackUrlProvider(second, [primary, second, third]),
     });
-    jest.spyOn(engine, 'cleanupPeerConnections').mockResolvedValue(undefined);
-    jest.spyOn(engine, 'cleanupClient').mockResolvedValue(undefined);
-    jest.spyOn(engine, 'waitForPCReconnected').mockResolvedValue(undefined);
+    vi.spyOn(engine, 'cleanupPeerConnections').mockResolvedValue(undefined);
+    vi.spyOn(engine, 'cleanupClient').mockResolvedValue(undefined);
+    vi.spyOn(engine, 'waitForPCReconnected').mockResolvedValue(undefined);
     return engine;
   }
 
   it('restarts on the serving endpoint, then tries the ranked alternatives', async () => {
     const engine = restartingEngine();
-    const join = jest
-      .spyOn(engine, 'join')
-      .mockRejectedValueOnce(unreachable)
-      .mockResolvedValue({});
+    const join = vi.spyOn(engine, 'join').mockRejectedValueOnce(unreachable).mockResolvedValue({});
     await engine.restartConnection();
     expect(join.mock.calls.map(([url, grant]) => [url, grant])).toEqual([
       [second, 'grant'],
@@ -122,20 +119,20 @@ describe('issuer-ranked signaling endpoints', () => {
     new ConnectionError('denied', undefined, 403),
   ])('does not rotate on a terminal restart (%s)', async (error) => {
     const engine = restartingEngine();
-    const join = jest.spyOn(engine, 'join').mockRejectedValue(error);
+    const join = vi.spyOn(engine, 'join').mockRejectedValue(error);
     await expect(engine.restartConnection()).rejects.toBeInstanceOf(UnexpectedConnectionState);
     expect(join).toHaveBeenCalledTimes(1);
   });
 
   it('stops both join and restart when the client is offline', async () => {
-    const online = jest.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
     try {
       const room = new Room();
-      const attempt = jest.spyOn(room as any, 'attemptConnection').mockRejectedValue(unreachable);
+      const attempt = vi.spyOn(room as any, 'attemptConnection').mockRejectedValue(unreachable);
       await expect(room.connect(primary, 'grant', options)).rejects.toBe(unreachable);
       expect(attempt).toHaveBeenCalledTimes(1);
       const engine = restartingEngine();
-      const join = jest.spyOn(engine, 'join').mockRejectedValue(unreachable);
+      const join = vi.spyOn(engine, 'join').mockRejectedValue(unreachable);
       await expect(engine.restartConnection()).rejects.toThrow();
       expect(join).toHaveBeenCalledTimes(1);
     } finally {

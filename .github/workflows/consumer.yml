@@ -28,9 +28,13 @@ jobs:
           corepack prepare yarn@1.22.22 --activate
           mkdir -p "$RUNNER_TEMP/npm-packages"
           yarn install --frozen-lockfile --non-interactive
-          yarn test --runInBand
+          yarn lint
+          yarn test
           yarn build
+          yarn compat
           npm pack --pack-destination "$RUNNER_TEMP/npm-packages" --silent
+      - name: Check packed declarations on TypeScript 4.2, 4.7 and 5.1
+        run: bash test/consumer/check-types.sh "$RUNNER_TEMP/npm-packages/"*.tgz
       - uses: dTelecom/components-js/tooling/consumer@9482cef50d26b6054514464f51cd0f77d42a4286
       - name: Load the installed SDK in Chromium
         run: cd "$RUNNER_TEMP/web-consumer" && node check.mjs smoke
@@ -45,6 +49,11 @@ jobs:
           pactl load-module module-null-sink sink_name=ci_audio
           pactl set-default-sink ci_audio
           node browser-engines.mjs
+      - name: Check classic and module encryption workers in Chromium and Firefox
+        run: |
+          cp test/consumer/worker.mjs "$RUNNER_TEMP/web-consumer/"
+          cd "$RUNNER_TEMP/web-consumer"
+          node worker.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dtelecom'
         with:
@@ -71,6 +80,8 @@ jobs:
         with:
           name: npm-packages
           path: ${{ runner.temp }}/npm-packages
+      - name: Check packed declarations on TypeScript 4.2, 4.7 and 5.1
+        run: bash test/consumer/check-types.sh "$RUNNER_TEMP/npm-packages/"*.tgz
       - uses: dTelecom/components-js/tooling/consumer@9482cef50d26b6054514464f51cd0f77d42a4286
       - name: Verify a two-participant Cloud call and full reconnect
         run: cd "$RUNNER_TEMP/web-consumer" && node check.mjs live

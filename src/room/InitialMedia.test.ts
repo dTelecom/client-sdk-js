@@ -12,9 +12,9 @@ function fixture() {
   const engine = new RTCEngine(new Room().options) as any;
   const pc = () => ({
     getConfiguration: () => ({ bundlePolicy: 'max-bundle' }),
-    setConfiguration: jest.fn(),
+    setConfiguration: vi.fn(),
   });
-  const publisher = { pc: pc(), createAndSendOffer: jest.fn() };
+  const publisher = { pc: pc(), createAndSendOffer: vi.fn() };
   const subscriber = { pc: pc(), restartingIce: false };
   Object.assign(engine, {
     publisher,
@@ -26,8 +26,8 @@ function fixture() {
     latestJoinResponse: { iceServers: [server] },
     hasPublished: true,
   });
-  const wait = jest.spyOn(engine, 'waitForPCInitialConnection').mockResolvedValue(undefined);
-  const resume = jest
+  const wait = vi.spyOn(engine, 'waitForPCInitialConnection').mockResolvedValue(undefined);
+  const resume = vi
     .spyOn(engine.client, 'reconnect')
     .mockResolvedValue({ iceServers: [{ ...server, credential: 'fresh' }] });
   const controller = new AbortController();

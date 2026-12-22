@@ -1,12 +1,10 @@
 {
-  "extends": "./tsconfig.json",
+  "extends": "./tsconfig.test.json",
   "include": [
     "src/**/*.ts",
     "src/**/*.js",
     "example/**/*.ts",
-    ".eslintrc.cjs",
-    ".eslintrc.dist.cjs",
-    "jest.config.js",
+    "vitest.config.mts",
     "rollup.config.js",
     "rollup.config.worker.js"
   ],

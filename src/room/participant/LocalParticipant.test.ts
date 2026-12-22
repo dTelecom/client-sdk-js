@@ -7,7 +7,7 @@ describe('audio publication RED policy', () => {
   const originalStream = globalThis.MediaStream;
 
   beforeAll(() => {
-    Object.assign(globalThis, { MediaStreamTrack: MockMediaStreamTrack, MediaStream: jest.fn() });
+    Object.assign(globalThis, { MediaStreamTrack: MockMediaStreamTrack, MediaStream: vi.fn() });
   });
 
   afterAll(() => {
@@ -24,16 +24,16 @@ describe('audio publication RED policy', () => {
   ])('signals disableRed=$disableRed for E2EE=$encrypted, red=$red', async (policy) => {
     const room = new Room();
     await room.localParticipant.setE2EEEnabled(policy.encrypted);
-    jest.spyOn(room.engine, 'isClosed', 'get').mockReturnValue(false);
+    vi.spyOn(room.engine, 'isClosed', 'get').mockReturnValue(false);
     const endAtSignaling = new Error('captured addTrack');
-    const addTrack = jest.spyOn(room.engine, 'addTrack').mockRejectedValue(endAtSignaling);
+    const addTrack = vi.spyOn(room.engine, 'addTrack').mockRejectedValue(endAtSignaling);
 
     const mic = new MockMediaStreamTrack();
     mic.kind = 'audio';
     mic.getConstraints = () => ({});
     mic.getSettings = () => ({ channelCount: 1 });
-    mic.addEventListener = jest.fn();
-    mic.removeEventListener = jest.fn();
+    mic.addEventListener = vi.fn();
+    mic.removeEventListener = vi.fn();
 
     const options = policy.red === undefined ? {} : { red: policy.red };
     await expect(room.localParticipant.publishTrack(mic, options)).rejects.toBe(endAtSignaling);
