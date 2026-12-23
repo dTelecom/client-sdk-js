@@ -1,0 +1,43 @@
+{
+  "owner": "dTelecom SDK maintainers",
+  "reviewBy": "2027-01-22",
+  "upstream": {
+    "typedoc": [
+      [
+        "typedoc",
+        "0.28.20",
+        "minimatch"
+      ]
+    ]
+  },
+  "findings": {
+    "minimatch@9.0.9": {
+      "scope": "Development tooling",
+      "reason": "TypeDoc still requires minimatch below 11.0.8",
+      "watch": [
+        "typedoc"
+      ],
+      "paths": [
+        ". devDependencies → typedoc@0.24.8 → minimatch@9.0.9"
+      ],
+      "advisories": {
+        "GHSA-c859-jr93-m5j4": {
+          "score": 5.4,
+          "aliases": [
+            "CVE-2026-140006",
+            "GHSA-c859-jr93-m5j4"
+          ],
+          "modified": "2026-12-01T18:15:04.042668500Z"
+        },
+        "GHSA-g3hv-75wg-m249": {
+          "score": 6.9,
+          "aliases": [
+            "CVE-2026-118764",
+            "GHSA-g3hv-75wg-m249"
+          ],
+          "modified": "2026-11-04T17:01:25.850114200Z"
+        }
+      }
+    }
+  }
+}
